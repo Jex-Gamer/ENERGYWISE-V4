@@ -5,7 +5,57 @@ const num=n=>Number(n).toLocaleString("en-US",{maximumFractionDigits:2});
 function parseCSV(text){const rows=[];let row=[],cell="",q=false;for(let i=0;i<text.length;i++){const c=text[i],n=text[i+1];if(c==='"'&&q&&n==='"'){cell+='"';i++;}else if(c==='"'){q=!q;}else if(c===","&&!q){row.push(cell.trim());cell="";}else if((c==="\n"||c==="\r")&&!q){if(c==="\r"&&n==="\n")i++;row.push(cell.trim());if(row.some(x=>x!==""))rows.push(row);row=[];cell="";}else cell+=c;}row.push(cell.trim());if(row.some(x=>x!==""))rows.push(row);if(rows.length<2)throw Error("CSV needs a header and at least one data row.");const headers=rows[0].map(h=>h.toLowerCase().replace(/[^a-z0-9]/g,""));return rows.slice(1).map(r=>Object.fromEntries(headers.map((h,i)=>[h,r[i]??""])));}
 function pick(o,names){for(const n of names){const k=n.toLowerCase().replace(/[^a-z0-9]/g,"");if(o[k]!==undefined&&o[k]!=="")return o[k];}return "";}
 function dateDays(a,b){const x=new Date(a+"T12:00:00"),y=new Date(b+"T12:00:00");return Math.round((y-x)/86400000)+1;}
-function parseBills(text){return parseCSV(text).map((r,i)=>{const start=pick(r,["Period_Start","Start_Date","Billing_Start"]),end=pick(r,["Period_End","End_Date","Billing_End"]),kwh=Number(pick(r,["kWh","Usage_kWh","Electricity_kWh"])),cost=Number(pick(r,["Cost","Bill_Cost","Amount"]));const days=Number(pick(r,["Billing_Days","Days"]))||dateDays(start,end);if(!start||!end||!Number.isFinite(kwh)||!Number.isFinite(cost)||!Number.isFinite(days)||days<=0)throw Error(`Invalid dates, kWh, cost, or billing days on data row ${i+2}.`);return{start,end,kwh,cost,days,daily:kwh/days,costDaily:cost/days,unit:cost/kwh,label:new Date(start+"T12:00:00").toLocaleDateString("en-US",{month:"short",year:"2-digit"})};}).sort((a,b)=>a.start.localeCompare(b.start));}
+function parseBills(text) {
+  return parseCSV(text).map((r, i) => {
+    const start = pick(r, [
+      "Period_Start", "Start_Date", "Billing_Start"
+    ]);
+
+    const end = pick(r, [
+      "Period_End", "End_Date", "Billing_End"
+    ]);
+
+    const kwh = Number(pick(r, [
+      "kWh", "Usage_kWh", "Electricity_kWh"
+    ]));
+
+    const rawCost = pick(r, [
+      "Cost", "Bill_Cost", "Amount",
+      "Total_Cost", "Total_Amount",
+      "Bill_Amount", "Total_Bill",
+      "Total_Amount_Due", "Amount_Due"
+    ]);
+
+    const cost = Number(
+      String(rawCost).replace(/[$,\s]/g, "")
+    );
+
+    const days = Number(pick(r, [
+      "Billing_Days", "Days"
+    ])) || dateDays(start, end);
+
+    if (
+      !start || !end ||
+      !Number.isFinite(kwh) ||
+      !rawCost || !Number.isFinite(cost) ||
+      !Number.isFinite(days) || days <= 0
+    ) {
+      throw Error(`Invalid dates, kWh, cost, or billing days on row ${i + 2}.`);
+    }
+
+    return {
+      start, end, kwh, cost, days,
+      daily: kwh / days,
+      costDaily: cost / days,
+      unit: cost / kwh,
+      label: new Date(start + "T12:00:00")
+        .toLocaleDateString("en-US", {
+          month: "short",
+          year: "2-digit"
+        })
+    };
+  }).sort((a, b) => a.start.localeCompare(b.start));
+}
 function parseAppliances(text){return parseCSV(text).map((r,i)=>{const name=pick(r,["Appliance","Name"]),qty=Number(pick(r,["Quantity"]))||1,kwh=Number(pick(r,["Annual_Energy_kWh","Annual_kWh","kWh_Per_Year"]));if(!name||!Number.isFinite(kwh)||kwh<0)throw Error(`Missing appliance name or valid annual kWh on row ${i+2}.`);return{name,qty,kwh:kwh*qty,type:pick(r,["Data_Type","Source_Type"])||"Unspecified",model:pick(r,["Model","Model_Number"]),notes:pick(r,["Notes","Source","Details"])};});}
 function setChart(old,canvas,type,data,options={}){if(old)old.destroy();return new Chart($(canvas),{type,data,options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false}},scales:{y:{beginAtZero:true,grid:{color:"#edf1ee"},ticks:{font:{size:10}}},x:{grid:{display:false},ticks:{font:{size:10}}}},...options}});}
 function renderBills(){const total=bills.reduce((s,b)=>s+b.kwh,0),cost=bills.reduce((s,b)=>s+b.cost,0),days=bills.reduce((s,b)=>s+b.days,0);$("#totalKwh").textContent=num(total)+" kWh";$("#totalCost").textContent=money(cost);$("#avgDaily").textContent=days?num(total/days):"—";$("#unitPrice").textContent=total?money(cost/total):"—";$("#billStatus").textContent=`Loaded ${bills.length} actual billing periods. Daily kWh is normalized by each period's number of days.`;$("#billRows").innerHTML=bills.map(b=>`<tr><td>${b.start} – ${b.end}</td><td>${b.days}</td><td>${num(b.kwh)} kWh</td><td>${num(b.daily)} kWh</td><td>${money(b.cost)}</td><td>${money(b.unit)}</td></tr>`).join("");usageChart=setChart(usageChart,"#usageChart","line",{labels:bills.map(b=>b.label),datasets:[{data:bills.map(b=>+b.daily.toFixed(2)),borderColor:"#16805c",backgroundColor:"#dff4e9",fill:true,tension:.3,pointRadius:3}]});costChart=setChart(costChart,"#costChart","bar",{labels:bills.map(b=>b.label),datasets:[{data:bills.map(b=>+b.cost.toFixed(2)),backgroundColor:"#a8d8bf",borderRadius:5}]});lastAnalysis=null;$("#aiStatus").textContent="Bill data changed. Run the detector again to refresh results.";$("#aiResults").innerHTML='<article class="card empty-state"><div class="empty-icon">⌁</div><h3>Analysis needs refreshing</h3><p>Run the detector on the newly uploaded bill history.</p></article>';}
