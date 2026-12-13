@@ -1,0 +1,10 @@
+{
+  "name": "energywise-v4",
+  "version": "4.0.0",
+  "private": true,
+  "description": "Household electricity analytics with local machine-learning anomaly detection",
+  "main": "server.js",
+  "scripts": {"start": "node server.js"},
+  "dependencies": {"express": "^5.1.0"},
+  "engines": {"node": ">=22"}
+}
